@@ -1,0 +1,52 @@
+name: Petomato Windows
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Reneuwumuhire/petomato
+          ref: refs/tags/v2.1.7
+          persist-credentials: false
+      - name: Correggi la scorciatoia del mini widget
+        shell: python
+        run: |
+          import subprocess
+          from pathlib import Path
+          rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          if not rev.startswith('11a935a'):
+              raise SystemExit('Revisione inattesa: ' + rev)
+          path = Path('src-tauri/src/main.rs')
+          src = path.read_text(encoding='utf-8')
+          def once(old, new):
+              global src
+              if src.count(old) != 1:
+                  raise SystemExit('Codice inatteso: ' + old)
+              src = src.replace(old, new)
+          once('Some("Cmd+Shift+M")', 'None::<&str>')
+          once('Modifiers::SUPER | Modifiers::SHIFT), Code::KeyM',
+               'Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT), Code::KeyM')
+          start = 'app.global_shortcut().on_shortcut(mini_sc,'
+          once(start, 'let _ = ' + start)
+          pos = src.index('})?;', src.index(start))
+          if pos - src.index(start) > 350:
+              raise SystemExit('Controllare il blocco on_shortcut')
+          src = src[:pos] + '});' + src[pos+4:]
+          path.write_text(src, encoding='utf-8')
+          subprocess.run(['git', 'diff', '--', str(path)], check=True)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tauri build --no-bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Petomato-Windows
+          path: src-tauri/target/release/petomato.exe
+          if-no-files-found: error
+          retention-days: 3
